@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Моменты — аудиоклипы</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10121b;color:#f3f2fa;font:16px system-ui,sans-serif}main{max-width:960px;margin:auto;padding:32px 20px 70px}header{display:flex;align-items:center;gap:12px;margin-bottom:30px}.logo{background:#a993ff;color:#171225;border-radius:14px;width:44px;height:44px;display:grid;place-items:center;font-size:26px;font-weight:bold}h1,h2,p{margin:0}h1{font-size:25px}small,.muted{color:#a5a6bb}section,.card{background:#1b1e2c;border:1px solid #303449;border-radius:22px;padding:24px}.hero{background:linear-gradient(135deg,#292441,#1b1e2c 65%)}.eyebrow{font-size:12px;letter-spacing:2px;color:#c0b0ff;font-weight:700}.status{display:flex;align-items:center;gap:8px;margin-top:18px;color:#b9bad0}.dot{width:10px;height:10px;border-radius:50%;background:#777b90}.live .dot{background:#54dfaa;box-shadow:0 0 12px #54dfaa}.wave{height:100px;display:flex;align-items:center;justify-content:center;gap:4px;margin:16px 0}.wave i{width:5px;border-radius:8px;background:#70648e;transition:height .15s}.live .wave i{background:#a993ff}button,select,textarea,input{font:inherit}button{cursor:pointer;border:0;border-radius:12px;padding:12px 16px;font-weight:650;background:#34374c;color:#f4f2ff}button:disabled{opacity:.42;cursor:not-allowed}.primary{background:#aa95ff;color:#19132c}.actions{display:flex;gap:10px;flex-wrap:wrap}.actions button{flex:1}.settings{display:flex;align-items:center;gap:12px;margin:20px 0;color:#bbbcd1}select,input,textarea{background:#131623;color:#f4f2ff;border:1px solid #383c52;border-radius:10px;padding:10px}h2{font-size:21px}.heading{display:flex;justify-content:space-between;align-items:center;margin:32px 0 14px}.list{display:grid;gap:12px}.card{padding:18px;border-radius:16px}.cardtop{display:flex;justify-content:space-between;align-items:center;gap:10px}.card h3{margin:0;font-size:18px}.card audio{width:100%;margin:14px 0}.card textarea{width:100%;resize:vertical;min-height:70px}.tools{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.danger{color:#ffabb5}.empty{text-align:center;padding:38px 20px;border:1px dashed #383c52;border-radius:18px;color:#a5a6bb}.notice{margin-top:16px;line-height:1.5;font-size:13px;color:#aaaac0}#message{min-height:22px;margin-top:10px;color:#c9bbff;font-size:14px}a{color:#c2b2ff}@media(min-width:700px){main{padding-top:48px}.hero{padding:32px}.wave{height:130px}}
+</style></head><body><main>
+<header><div class="logo">◉</div><div><h1>Моменты</h1><small>Личный аудиобуфер</small></div></header>
+<section class="hero" id="hero"><div class="eyebrow">ЗАПИСЬ ЗА ПОСЛЕДНИЕ СЕКУНДЫ</div>
+<div class="status" id="status"><span class="dot"></span><span id="statusText">Микрофон выключен</span></div>
+<div class="wave" id="wave" aria-hidden="true"></div>
+<div class="actions"><button id="start" class="primary">Включить микрофон</button><button id="save" disabled>● Сохранить момент</button><button id="stop" disabled>Стоп</button></div>
+<div class="settings"><label for="duration">Длина клипа</label><select id="duration"><option value="15">15 секунд</option><option value="30" selected>30 секунд</option><option value="60">60 секунд</option></select></div>
+<div id="message" role="status"></div>
+<p class="notice">Звук временно хранится в памяти устройства. При сохранении в библиотеку попадают последние выбранные секунды. Включайте микрофон с согласия собеседников. Для работы нужен открытый экран приложения и доступ к микрофону.</p>
+</section>
+<div class="heading"><h2>Библиотека</h2><small id="count">0 клипов</small></div>
+<div id="list" class="list"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let ctx,stream,source,processor,zero,ring,write=0,filled=0,active=false,db,urls=[];
+const bars=Array.from({length:45},(_,i)=>{let b=document.createElement('i');b.style.height=(12+Math.abs(Math.sin(i*1.8))*40+Math.sin(i/44*Math.PI)*22)+'px';$('wave').append(b);return b});
+function msg(t){$('message').textContent=t}
+function openDB(){return new Promise((resolve,reject)=>{let r=indexedDB.open('moments-audio',1);r.onupgradeneeded=()=>r.result.createObjectStore('clips',{keyPath:'id'});r.onsuccess=()=>{db=r.result;resolve()};r.onerror=()=>reject(r.error)})}
+function store(mode,fn){return new Promise((resolve,reject)=>{if(!db){reject(Error('Хранилище недоступно'));return}let tx=db.transaction('clips',mode),r=fn(tx.objectStore('clips'));tx.oncomplete=()=>resolve(r.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}
+async function start(){
+ $('start').disabled=true;msg('');
+ try{
+ if(!navigator.mediaDevices?.getUserMedia)throw Error('Откройте страницу через HTTPS или localhost.');
+ stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1},video:false});
+ ctx=new AudioContext();await ctx.resume();
+ ring=new Float32Array(Math.ceil(ctx.sampleRate*60));write=filled=0;
+ source=ctx.createMediaStreamSource(stream);
+ processor=ctx.createScriptProcessor(4096,1,1);
+ zero=ctx.createGain();zero.gain.value=0;
+ processor.onaudioprocess=e=>{let a=e.inputBuffer.getChannelData(0);for(let v of a){ring[write]=v;write=(write+1)%ring.length;filled=Math.min(filled+1,ring.length)}let rms=0;for(let v of a)rms+=v*v;rms=Math.sqrt(rms/a.length);bars.forEach((b,i)=>b.style.height=(8+Math.min(100,rms*900)*Math.abs(Math.sin(i*1.7+write*.0004)))+'px')};
+ source.connect(processor);processor.connect(zero);zero.connect(ctx.destination);
+ active=true;$('hero').classList.add('live');$('status').classList.add('live');$('statusText').textContent='Буфер активен';$('save').disabled=false;$('stop').disabled=false;
+ stream.getAudioTracks()[0].onended=()=>{stop();msg('Доступ к микрофону завершён.')};
+ }catch(e){await stop();msg('Не удалось включить микрофон. '+e.message)}
+}
+async function stop(){active=false;if(processor){processor.onaudioprocess=null;processor.disconnect();processor=null}if(source){source.disconnect();source=null}if(zero){zero.disconnect();zero=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}if(ctx){let c=ctx;ctx=null;await c.close()}ring=null;filled=write=0;$('hero').classList.remove('live');$('status').classList.remove('live');$('statusText').textContent='Микрофон выключен';$('start').disabled=false;$('save').disabled=true;$('stop').disabled=true}
+function wav(samples,rate){let buf=new ArrayBuffer(44+samples.length*2),v=new DataView(buf);function str(o,s){for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))}str(0,'RIFF');v.setUint32(4,36+samples.length*2,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,samples.length*2,true);samples.forEach((x,i)=>{x=Math.max(-1,Math.min(1,x));v.setInt16(44+i*2,x<0?x*32768:x*32767,true)});return new Blob([buf],{type:'audio/wav'})}
+$('save').onclick=async()=>{if(!active||!filled){msg('Буфер пока пуст.');return}let n=Math.min(filled,Number($('duration').value)*ctx.sampleRate),a=new Float32Array(n);for(let i=0;i<n;i++)a[i]=ring[(write-n+i+ring.length)%ring.length];let now=new Date(),clip={id:crypto.randomUUID(),date:now.toISOString(),title:'Момент '+now.toLocaleString('ru-RU'),note:'',seconds:n/ctx.sampleRate,blob:wav(a,ctx.sampleRate)};try{await store('readwrite',s=>s.put(clip));msg('Клип сохранён в библиотеке.');await render()}catch(e){msg('Ошибка сохранения: '+e.message)}};
+function el(tag,txt,cls){let e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e}
+async function render(){let clips=await store('readonly',s=>s.getAll());clips.sort((a,b)=>b.date.localeCompare(a.date));urls.forEach(u=>URL.revokeObjectURL(u));urls=[];let list=$('list');list.replaceChildren();$('count').textContent='Клипов: '+clips.length;if(!clips.length){list.append(el('div','Здесь появятся сохранённые моменты.','empty'));return}
+for(let c of clips){let card=el('article',undefined,'card'),top=el('div',undefined,'cardtop'),title=el('h3',c.title);top.append(title,el('small',Math.round(c.seconds)+' с'));card.append(top);
+let audio=el('audio');audio.controls=true;audio.preload='metadata';let url=URL.createObjectURL(c.blob);urls.push(url);audio.src=url;card.append(audio);
+let note=el('textarea');note.placeholder='Заметка о моменте…';note.value=c.note;note.setAttribute('aria-label','Заметка');card.append(note);
+let actions=el('div',undefined,'tools'),update=el('button','Сохранить заметку'),download=el('button','Скачать'),del=el('button','Удалить','danger');
+update.onclick=async()=>{try{c.note=note.value;await store('readwrite',s=>s.put(c));msg('Заметка сохранена.')}catch(e){msg(e.message)}};
+download.onclick=()=>{let a=document.createElement('a');a.href=url;a.download='moment-'+c.id+'.wav';a.click()};
+del.onclick=async()=>{if(confirm('Удалить этот клип и заметку?')){try{await store('readwrite',s=>s.delete(c.id));await render();msg('Клип удалён.')}catch(e){msg(e.message)}}};actions.append(update,download,del);card.append(actions);list.append(card)}
+}
+$('start').onclick=start;$('stop').onclick=()=>{stop();msg('Запись остановлена. Буфер очищен.')};
+openDB().then(render).catch(e=>msg('Хранилище недоступно: '+e.message));
+</script></body></html>
